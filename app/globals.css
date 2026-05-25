@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #FAF9F5;
+  --foreground: #1e1e1e;
+}
+
+body {
+  color: var(--foreground);
+  background: var(--background);
+  font-family: 'Inter', Arial, Helvetica, sans-serif;
+}
+
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+/* Glassmorphism Keyframe Animations */
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-20px) scale(1.02); }
+}
+
+@keyframes float-reverse {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(15px) scale(0.98); }
+}
+
+@keyframes talk-slow {
+  0%, 100% { transform: scale(1) translateY(0) rotate(0deg); }
+  15% { transform: scale(1.01) translateY(-3px) rotate(0.5deg); }
+  30% { transform: scale(0.99) translateY(1px) rotate(-0.5deg); }
+  45% { transform: scale(1.015) translateY(-2px) rotate(0.8deg); }
+  60% { transform: scale(1) translateY(0) rotate(0deg); }
+  75% { transform: scale(1.005) translateY(-1px) rotate(-0.3deg); }
+  90% { transform: scale(0.995) translateY(1.5px) rotate(0.2deg); }
+}
+
+.animate-float-1 {
+  animation: float-slow 12s ease-in-out infinite;
+}
+
+.animate-float-2 {
+  animation: float-reverse 16s ease-in-out infinite;
+}
+
+.animate-float-3 {
+  animation: float-slow 10s ease-in-out infinite alternate;
+}
+
+.animate-talk {
+  animation: talk-slow 8s ease-in-out infinite;
+}
+
