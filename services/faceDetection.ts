@@ -333,8 +333,6 @@ export const startFaceMonitoring = (
               consecutiveNoFace = 0;
               consecutiveLookAway = 0;
 
-              const secsLeft = Math.max(1, Math.ceil((10 - consecutiveMultipleFaces) * 0.3));
-
               resizedDetections.forEach((detectionObj: any) => {
                 const { x, y, width, height } = detectionObj.detection.box;
                 ctx.strokeStyle = '#ef4444'; 
@@ -343,10 +341,10 @@ export const startFaceMonitoring = (
 
                 ctx.fillStyle = '#ef4444';
                 ctx.font = 'bold 11px monospace';
-                ctx.fillText(`WARNING: MULTIPLE FACES (Warning in ${secsLeft}s)`, x + 5, y - 10);
+                ctx.fillText(`WARNING: MULTIPLE FACES DETECTED`, x + 5, y - 10);
               });
 
-              if (consecutiveMultipleFaces >= 10) {
+              if (consecutiveMultipleFaces >= 2) {
                 onViolation('multiple_faces');
                 consecutiveMultipleFaces = 0;
               }
@@ -362,7 +360,7 @@ export const startFaceMonitoring = (
             }
           } else if (faceCount > 1) {
             consecutiveMultipleFaces++;
-            if (consecutiveMultipleFaces >= 10) {
+            if (consecutiveMultipleFaces >= 2) {
               onViolation('multiple_faces');
               consecutiveMultipleFaces = 0;
             }

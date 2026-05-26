@@ -14,6 +14,7 @@ import {
   Send,
   Loader2,
   Shield,
+  ShieldAlert,
   Video,
   RefreshCw,
   Terminal,
@@ -103,6 +104,10 @@ export default function InterviewRoom() {
   const [isCalibrated, setIsCalibrated] = useState(false);
   const [activeWarning, setActiveWarning] = useState<{ show: boolean; reason: string; count: number } | null>(null);
   const [modalCountdown, setModalCountdown] = useState(3);
+  const [tabSwitchBlocked, setTabSwitchBlocked] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isScreenshotActive, setIsScreenshotActive] = useState(false);
+  const proctorRef = useRef<{ logViolation: (type: string) => Promise<void> } | null>(null);
 
   // Derived section info
   const currentQ = questions[currentIndex];
@@ -119,6 +124,7 @@ export default function InterviewRoom() {
   useEffect(() => {
     if (questions.length > 0) {
       const q = questions[currentIndex];
+      if (!q) return; // Guard: currentIndex out of bounds
       if (q.section === "Coding") {
         setCode(getSectionDefaultCode(q));
       } else {
@@ -129,8 +135,8 @@ export default function InterviewRoom() {
 
   // Load questions and setup camera
   useEffect(() => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) setIsSttSupported(false);
+    // Whisper-based STT via backend — always supported via MediaRecorder
+    setIsSttSupported(typeof window !== 'undefined' && !!window.MediaRecorder);
 
     const savedQs = localStorage.getItem("questions");
     if (savedQs) {
@@ -164,6 +170,119 @@ export default function InterviewRoom() {
     return () => { if (activeStream) activeStream.getTracks().forEach(t => t.stop()); };
   }, []);
 
+  // Security: Block tab switching and screenshot shortcuts, and log violations
+  useEffect(() => {
+    if (isTerminated) return;
+
+    // Strict tab switching violation
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        setTabSwitchBlocked(true);
+        if (proctorRef.current) {
+          proctorRef.current.logViolation('tab_switch');
+        }
+      }
+    };
+
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        toast.error('📵 Exiting full-screen is not allowed. Violation logged.');
+        if (proctorRef.current) {
+          proctorRef.current.logViolation('fullscreen_exit');
+        }
+        // Attempt to force it back (requires user gesture, but worth trying)
+        try { document.documentElement.requestFullscreen().catch(() => {}); } catch(e) {}
+      }
+    };
+
+    // Aggressively blackout the screen if the window loses focus (blocks Snipping Tool)
+    const handleBlur = () => {
+      setIsScreenshotActive(true);
+      if (proctorRef.current) {
+        proctorRef.current.logViolation('window_blur');
+      }
+    };
+
+    const handleFocus = () => {
+      setIsScreenshotActive(false);
+    };
+
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+
+    // Block screenshot and other keyboard shortcuts
+    const blockKeys = async (e: KeyboardEvent) => {
+      // Block PrintScreen & Snipping Tool (Win+Shift+S)
+      if (e.key === 'PrintScreen' || (e.metaKey && e.shiftKey && (e.key === 's' || e.key === 'S'))) {
+        e.preventDefault();
+        e.stopPropagation();
+        
+        // Blackout screen immediately
+        setIsScreenshotActive(true);
+        setTimeout(() => setIsScreenshotActive(false), 2500);
+
+        // Attempt to clear clipboard to ruin the screenshot
+        try {
+          await navigator.clipboard.writeText('CONFIDENTIAL MATERIAL - UNAUTHORIZED SCREENSHOT');
+        } catch (err) {}
+        
+        // Force full screen again to lock them in
+        try {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } catch (e) {}
+
+        toast.error('📵 Screenshots are strictly prohibited! Violation logged.');
+        
+        if (proctorRef.current) {
+          proctorRef.current.logViolation('screenshot_attempt');
+        }
+        return;
+      }
+      
+      // Block Ctrl+P (print/screenshot)
+
+      if (e.ctrlKey && e.key === 'p') {
+        e.preventDefault();
+        toast.error('📵 Printing is not allowed during the interview.');
+        return;
+      }
+      // Block Ctrl+Shift+S (Edge/browser save)
+      if (e.ctrlKey && e.shiftKey && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        return;
+      }
+      // Block Ctrl+S
+      if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        return;
+      }
+      // Block F12 (DevTools)
+      if (e.key === 'F12') {
+        e.preventDefault();
+        return;
+      }
+    };
+    document.addEventListener('keydown', blockKeys, true);
+
+    // Block right-click context menu
+    const blockContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      return false;
+    };
+    document.addEventListener('contextmenu', blockContextMenu);
+
+    return () => {
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('keydown', blockKeys, true);
+      document.removeEventListener('contextmenu', blockContextMenu);
+    };
+  }, [isTerminated]);
+
   // Initialize Proctoring
   useEffect(() => {
     if (!isStreamReady || isTerminated) return;
@@ -185,6 +304,10 @@ export default function InterviewRoom() {
       (progress) => setCalibrationProgress(progress),
       () => { setCalibrationProgress(null); setIsCalibrated(true); toast.success("Gaze calibration complete. Proctoring active!"); }
     );
+    
+    // Store ref to manually log violations (tab switch, screenshot)
+    proctorRef.current = { logViolation: proctoring.logViolation };
+
     return () => proctoring.stopAll();
   }, [isStreamReady, isTerminated, params.id, router]);
 
@@ -199,8 +322,15 @@ export default function InterviewRoom() {
   useEffect(() => {
     if (questions.length === 0 || isTerminated) return;
     const currentQ = questions[currentIndex];
-    speakText(currentQ.text);
-    setTimeLeft(120);
+    if (!currentQ) return;
+    
+    // Play TTS and block STT while speaking
+    setIsSpeaking(true);
+    speakText(currentQ.text).finally(() => {
+      setIsSpeaking(false);
+    });
+
+    setTimeLeft(60);
     setTranscript("");
 
     const timer = setInterval(() => {
@@ -212,15 +342,24 @@ export default function InterviewRoom() {
     return () => clearInterval(timer);
   }, [currentIndex, questions, isTerminated]);
 
-  // Speech recognition
+  // Speech recognition — starts after TTS finishes + 1s delay
   useEffect(() => {
-    if (questions.length === 0 || isTerminated || !isMicOn) return;
+    if (questions.length === 0 || isTerminated || !isMicOn || isSpeaking) return;
 
-    const handle = startListening((text) => setTranscript(text));
-    sttRef.current = handle;
+    let handle: any = null;
+    // Delay start so residual audio (TTS echo, click sounds, etc.) is not captured
+    const startDelay = setTimeout(() => {
+      handle = startListening((text) => setTranscript(text));
+      sttRef.current = handle;
+    }, 3000);
 
     return () => {
-      handle.stop();
+      clearTimeout(startDelay);
+      if (handle) {
+        handle.stop();
+      } else if (sttRef.current) {
+        sttRef.current.stop();
+      }
       sttRef.current = null;
     };
   }, [currentIndex, questions, isTerminated, isMicOn]);
@@ -352,7 +491,58 @@ export default function InterviewRoom() {
   );
 
   return (
-    <div className="min-h-screen bg-[#FAF9F5] text-[#1e1e1e] flex flex-col h-screen overflow-hidden font-sans relative">
+    <div
+      className="min-h-screen bg-[#FAF9F5] text-[#1e1e1e] flex flex-col h-screen overflow-hidden font-sans relative"
+      style={{ userSelect: 'none' }}
+      onCopy={(e) => e.preventDefault()}
+      onCut={(e) => e.preventDefault()}
+    >
+
+      {/* Screenshot Blackout Overlay - Triggers instantly on PrintScreen */}
+      {isScreenshotActive && (
+        <div className="fixed inset-0 bg-black z-[999999] flex flex-col items-center justify-center pointer-events-none">
+          <div className="text-red-500 flex flex-col items-center gap-4 animate-pulse">
+            <ShieldAlert className="w-24 h-24" />
+            <h1 className="text-4xl font-black tracking-widest uppercase text-center">
+              Screenshot Blocked
+            </h1>
+            <p className="text-xl font-bold">Violation has been recorded.</p>
+          </div>
+        </div>
+      )}
+
+      {/* Screenshot watermark — barely visible during use, shows in any screenshot */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 9999,
+          pointerEvents: 'none',
+          overflow: 'hidden',
+        }}
+      >
+        {Array.from({ length: 20 }).map((_, i) => (
+          <div
+            key={i}
+            style={{
+              position: 'absolute',
+              left: `${(i % 4) * 28 - 5}%`,
+              top: `${Math.floor(i / 4) * 22 - 5}%`,
+              transform: 'rotate(-35deg)',
+              fontSize: '11px',
+              fontWeight: 700,
+              letterSpacing: '0.15em',
+              color: 'rgba(0,0,0,0.035)',
+              whiteSpace: 'nowrap',
+              userSelect: 'none',
+              pointerEvents: 'none',
+            }}
+          >
+            CONFIDENTIAL · DO NOT SHARE
+          </div>
+        ))}
+      </div>
 
       {/* Top accent bar */}
       <div className="h-1 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 w-full z-20" />
@@ -409,11 +599,11 @@ export default function InterviewRoom() {
         </div>
       </header>
 
-      {/* CONTENT GRID */}
-      <div className="flex-1 flex flex-col lg:flex-row p-5 gap-5 overflow-hidden">
+      {/* CONTENT GRID - always side-by-side */}
+      <div className="flex-1 flex flex-row p-5 gap-5" style={{ overflow: 'hidden', minHeight: 0 }}>
 
         {/* LEFT: Question & Workspace */}
-        <div className="w-full lg:w-[62%] flex flex-col gap-4 h-full overflow-hidden">
+        <div style={{ width: '62%', flexShrink: 0 }} className="flex flex-col gap-4 h-full overflow-hidden">
 
           {/* Question Card */}
           <div className={`bg-white border ${sectionColors.border} rounded-2xl p-5 shadow-sm flex items-start gap-4 shrink-0`}>
@@ -497,6 +687,7 @@ export default function InterviewRoom() {
                       ? "🎙 Speak your answer — it will appear here automatically.\nYou can also type or edit your response directly."
                       : "Type your answer here. Enable your microphone to use voice input."}
                     className="w-full h-full bg-white px-5 py-4 border-none outline-none focus:ring-0 resize-none text-sm leading-relaxed text-zinc-700 placeholder-zinc-300"
+                    style={{ userSelect: 'text' }}
                   />
                   {isSubmitting && (
                     <div className="absolute inset-0 bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center gap-3">
@@ -580,7 +771,7 @@ export default function InterviewRoom() {
                   <h4 className="text-xs font-bold text-zinc-700">Behavioral & Speech</h4>
                   {latestEvaluation && (
                     <span className="text-[10px] bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full text-indigo-600 font-bold">
-                      {Math.round(latestEvaluation.communication || 80)}%
+                      {Math.round(latestEvaluation.communication ?? 80)}%
                     </span>
                   )}
                 </div>
@@ -603,7 +794,7 @@ export default function InterviewRoom() {
                   <h4 className="text-xs font-bold text-zinc-700">Technical Accuracy</h4>
                   {latestEvaluation && (
                     <span className="text-[10px] bg-cyan-50 border border-cyan-200 px-2 py-0.5 rounded-full text-cyan-600 font-bold">
-                      {Math.round(latestEvaluation.technical || 85)}%
+                      {Math.round(latestEvaluation.technical ?? 85)}%
                     </span>
                   )}
                 </div>
@@ -626,13 +817,13 @@ export default function InterviewRoom() {
                   <h4 className="text-xs font-bold text-zinc-700">Overall Score</h4>
                   {latestEvaluation && (
                     <span className="text-[10px] bg-pink-50 border border-pink-200 px-2 py-0.5 rounded-full text-pink-600 font-bold">
-                      {Math.round(latestEvaluation.overall || 82)}%
+                      {Math.round(latestEvaluation.overall ?? 82)}%
                     </span>
                   )}
                 </div>
                 <p className="text-[10.5px] text-zinc-500 leading-normal">
                   {latestEvaluation
-                    ? <>Depth: {Math.round(latestEvaluation.depth)}% · Relevance: {Math.round(latestEvaluation.relevance)}%</>
+                    ? <>Depth: {Math.round(latestEvaluation.depth ?? 0)}% · Relevance: {Math.round(latestEvaluation.relevance ?? 0)}%</>
                     : "Logic breakdown, approach structure, and design choices analyzed."
                   }
                 </p>
@@ -689,6 +880,37 @@ export default function InterviewRoom() {
           </button>
         </div>
       </footer>
+
+      {/* TAB SWITCH BLOCKING OVERLAY — no violation, just blocks the user */}
+      {tabSwitchBlocked && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/95 backdrop-blur-xl p-4">
+          <div className="bg-white border border-red-100 rounded-3xl max-w-sm w-full p-8 shadow-2xl text-center relative overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-500 via-orange-400 to-red-500" />
+
+            <div className="w-20 h-20 mx-auto mb-5 rounded-full bg-red-50 border-2 border-red-200 flex items-center justify-center">
+              <AlertTriangle className="w-9 h-9 text-red-500 animate-pulse" />
+            </div>
+
+            <span className="inline-block text-[10px] font-bold uppercase tracking-widest px-3 py-1 bg-red-50 border border-red-200 text-red-500 rounded-full mb-3">
+              Tab Switch Detected
+            </span>
+
+            <h2 className="text-xl font-extrabold text-zinc-800 mb-2 tracking-tight">
+              Leaving the tab is not allowed
+            </h2>
+            <p className="text-zinc-500 text-xs leading-relaxed mb-6">
+              You must remain on this interview page at all times. Switching tabs or applications is strictly prohibited during an active interview session.
+            </p>
+
+            <button
+              onClick={() => setTabSwitchBlocked(false)}
+              className="w-full py-3 bg-zinc-900 hover:bg-zinc-700 text-white rounded-2xl font-bold transition-all text-sm shadow-lg"
+            >
+              Return to Interview →
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* WARNING MODAL */}
       {activeWarning && activeWarning.show && (

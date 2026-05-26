@@ -36,29 +36,7 @@ export const startProctoring = (
     }
   };
 
-  // 1. Tab Switch (Visibility)
-  const handleVisibilityChange = () => {
-    if (document.hidden) {
-      logViolation('tab_switch');
-    }
-  };
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-
-  // 2. Fullscreen Exit
-  const handleFullscreenChange = () => {
-    if (!document.fullscreenElement) {
-      logViolation('fullscreen_exit');
-    }
-  };
-  document.addEventListener('fullscreenchange', handleFullscreenChange);
-
-  // 3. Copy/Paste
-  const handlePaste = () => {
-    logViolation('copy_paste');
-  };
-  document.addEventListener('paste', handlePaste);
-
-  // 4. Face Monitoring
+  // Only Face Monitoring is active — tab switching and screenshot detection are disabled
   if (videoElement) {
     stopFaceMonitoring = startFaceMonitoring(
       videoElement,
@@ -71,17 +49,16 @@ export const startProctoring = (
     );
   }
 
-  // Return cleanup function
+  // Return cleanup function and manual logger
   return {
     stopAll: () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      document.removeEventListener('paste', handlePaste);
       if (stopFaceMonitoring) {
         stopFaceMonitoring();
       }
-    }
+    },
+    logViolation
   };
 };
+
 
 
