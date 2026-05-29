@@ -120,17 +120,27 @@ export default function PrepareInterview() {
     }
 
     try {
-      setLoading(true);
-      const candidateId = localStorage.getItem("candidate_id") || "mock-candidate-id";
-      
-      const form = new FormData();
-      form.append("candidate_id", candidateId);
-      
-      const res = await api.post("/interview/start", form);
-      
       if (document.documentElement.requestFullscreen) {
         await document.documentElement.requestFullscreen();
       }
+    } catch (err) {
+      console.warn("Fullscreen request failed:", err);
+    }
+
+    try {
+      setLoading(true);
+      const candidateId = localStorage.getItem("candidate_id") || "mock-candidate-id";
+      
+      const profileData = JSON.parse(localStorage.getItem("question_profile") || "{}");
+      
+      const payload = {
+        candidate_id: candidateId,
+        profile: profileData || {}
+      };
+      
+      console.log("SENDING PAYLOAD:", payload);
+      
+      const res = await api.post("/interview/start", payload);
       
       router.push(`/interview/${res.interview_id}`);
     } catch (error: any) {

@@ -58,8 +58,9 @@ export const api = {
     }
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || error.message || 'API request failed');
+      const text = await response.text();
+      console.error("API ERROR:", text);
+      throw new Error(text || "API request failed");
     }
 
     return response.json();

@@ -8,7 +8,7 @@ export interface SttHandle {
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
 
 // Duration of each audio chunk sent to Whisper (in ms)
-const CHUNK_DURATION_MS = 5000;
+const CHUNK_DURATION_MS = 10000; // Increased to 10s to prevent Gemini API rate limits (15 RPM)
 
 /**
  * Determines the best supported audio MIME type for recording.
@@ -71,14 +71,78 @@ const transcribeBlob = async (blob: Blob, mimeType: string): Promise<string> => 
   }
 };
 
-/**
- * Starts audio recording using MediaRecorder + Groq Whisper backend.
- * Records in CHUNK_DURATION_MS chunks, transcribes each, and appends to transcript.
- * No dependency on Chrome's Web Speech API or Google's servers.
- */
 export const startListening = (onTranscript: (text: string) => void): SttHandle => {
   let shouldListen = true;
   let accumulatedText = "";
+  let lastSessionFinal = "";
+  
+  // Try to use native browser Speech Recognition first (Chrome, Edge, Safari)
+  const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+  
+  if (SpeechRecognition) {
+    const recognition = new SpeechRecognition();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = 'en-US';
+
+    recognition.onresult = (event: any) => {
+      if (!shouldListen) return;
+      let currentInterim = "";
+      
+      // Rebuild the entire transcript from the current session
+      let sessionFinal = "";
+      for (let i = 0; i < event.results.length; ++i) {
+        if (event.results[i].isFinal) {
+          sessionFinal += event.results[i][0].transcript + " ";
+        } else {
+          currentInterim += event.results[i][0].transcript;
+        }
+      }
+      
+      lastSessionFinal = sessionFinal.trim();
+      const displayString = (accumulatedText + (accumulatedText && lastSessionFinal ? " " : "") + lastSessionFinal + (currentInterim ? " " + currentInterim : "")).trim();
+      onTranscript(displayString);
+    };
+
+    recognition.onerror = (event: any) => {
+      console.warn("SpeechRecognition error:", event.error);
+      if (event.error === 'not-allowed') {
+        toast.error("Microphone access denied. Please type your answers manually.");
+        shouldListen = false;
+      }
+    };
+
+    recognition.onend = () => {
+      if (shouldListen) {
+        // Commit the last session's final text before restarting
+        if (lastSessionFinal) {
+          accumulatedText += (accumulatedText ? " " : "") + lastSessionFinal;
+          lastSessionFinal = "";
+        }
+        try { recognition.start(); } catch (e) {}
+      }
+    };
+
+    try {
+      recognition.start();
+      toast.success("🎙 Voice recognition active — speak your answer", { duration: 3000 });
+    } catch (e) {
+      console.error("SpeechRecognition start error:", e);
+    }
+
+    return {
+      stop: () => {
+        shouldListen = false;
+        try { recognition.stop(); } catch (e) {}
+      },
+      syncText: (text: string) => {
+        accumulatedText = text ? text : "";
+        lastSessionFinal = "";
+      },
+    };
+  }
+
+  // FALLBACK: Use MediaRecorder + Backend API if native STT is not supported
   let mediaStream: MediaStream | null = null;
   let currentRecorder: MediaRecorder | null = null;
   let cycleTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -86,123 +150,75 @@ export const startListening = (onTranscript: (text: string) => void): SttHandle 
 
   const startCycle = (stream: MediaStream) => {
     if (!shouldListen || !stream.active) return;
-
     const chunks: Blob[] = [];
     let recorder: MediaRecorder;
-
     try {
-      recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     } catch (e) {
       console.error("MediaRecorder init error:", e);
       return;
     }
-
     currentRecorder = recorder;
-
     recorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) chunks.push(e.data);
     };
-
     recorder.onstop = async () => {
       if (!shouldListen) return;
-
       if (chunks.length > 0) {
         const blob = new Blob(chunks, { type: mimeType || "audio/webm" });
         let text = await transcribeBlob(blob, mimeType);
-        
         if (text && shouldListen) {
-          // Filter common Whisper hallucinations (often output when audio is silent)
           const lowerText = text.toLowerCase().trim();
           const hallucinations = [
             "thank you.", "thank you", "thanks for watching.", "thanks for watching",
             "okay.", "okay", "you.", "you", "i'm sorry.", "please subscribe.",
             "subscribe.", "bye.", "bye"
           ];
-          
           if (!hallucinations.includes(lowerText)) {
             accumulatedText += (accumulatedText ? " " : "") + text;
             onTranscript(accumulatedText);
           }
         }
       }
-
-      // Start the next cycle automatically
-      if (shouldListen && stream.active) {
-        startCycle(stream);
-      }
+      if (shouldListen && stream.active) startCycle(stream);
     };
-
     recorder.onerror = (e) => {
       console.error("MediaRecorder error:", e);
-      if (shouldListen && stream.active) {
-        setTimeout(() => startCycle(stream), 1000);
-      }
+      if (shouldListen && stream.active) setTimeout(() => startCycle(stream), 1000);
     };
-
     try {
       recorder.start();
-    } catch (e) {
-      console.error("MediaRecorder start error:", e);
-      return;
-    }
-
-    // Stop after chunk duration to trigger transcription
+    } catch (e) { return; }
     cycleTimeout = setTimeout(() => {
       if (recorder.state === "recording") {
-        try {
-          recorder.stop();
-        } catch (e) {
-          console.error("MediaRecorder stop error:", e);
-        }
+        try { recorder.stop(); } catch (e) {}
       }
     }, CHUNK_DURATION_MS);
   };
 
-  // Request audio-only stream for STT
-  navigator.mediaDevices
-    .getUserMedia({ audio: true, video: false })
+  navigator.mediaDevices.getUserMedia({ audio: true, video: false })
     .then((stream) => {
       mediaStream = stream;
       if (shouldListen) {
-        toast.success("🎙 Voice recognition active — speak your answer", {
-          duration: 3000,
-        });
+        toast.success("🎙 Voice recognition active — speak your answer", { duration: 3000 });
         startCycle(stream);
       } else {
-        // Was stopped before stream was ready
         stream.getTracks().forEach((t) => t.stop());
       }
     })
     .catch((err) => {
       console.error("Microphone access error:", err);
-      if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-        toast.error("Microphone access denied. Please type your answers manually.");
-      } else {
-        toast.warning("Could not access microphone. You can type your answers manually.");
-      }
+      toast.warning("Could not access microphone. You can type your answers manually.");
     });
 
   return {
     stop: () => {
       shouldListen = false;
-      if (cycleTimeout) {
-        clearTimeout(cycleTimeout);
-        cycleTimeout = null;
-      }
+      if (cycleTimeout) clearTimeout(cycleTimeout);
       if (currentRecorder && currentRecorder.state !== "inactive") {
-        try {
-          currentRecorder.stop();
-        } catch (e) {
-          // Ignore errors on stop
-        }
+        try { currentRecorder.stop(); } catch (e) {}
       }
-      // Stop the audio-only stream tracks
-      if (mediaStream) {
-        mediaStream.getTracks().forEach((t) => t.stop());
-        mediaStream = null;
-      }
+      if (mediaStream) mediaStream.getTracks().forEach((t) => t.stop());
     },
     syncText: (text: string) => {
       accumulatedText = text ? text : "";

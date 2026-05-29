@@ -24,6 +24,7 @@ const SECTION_ICONS: Record<string, any> = {
   "Conceptual": ClipboardList,
   "Aptitude": Calculator,
   "Reasoning": Brain,
+  "System Design": Brain,
 };
 
 const getScoreColor = (score: number) => {

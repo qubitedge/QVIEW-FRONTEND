@@ -22,6 +22,17 @@ import {
   Sparkles
 } from "lucide-react";
 
+const TECHNOLOGIES = [
+  "Python", "C", "C++", "Java", "JavaScript", "TypeScript",
+  "React", "Angular", "Vue.js", "Next.js", "Node.js", "Express.js",
+  "HTML & CSS", "SQL", "PostgreSQL", "MongoDB", "Redis",
+  "AWS", "Google Cloud", "Azure",
+  "Docker", "Kubernetes", "CI/CD", "Git & GitHub",
+  "System Design", "Data Structures & Algorithms",
+  "Computer Science Fundamentals", "Operating Systems", "Networking",
+  "Artificial Intelligence (AI)", "Machine Learning (ML)", "Cybersecurity"
+];
+
 export default function Register() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -30,17 +41,31 @@ export default function Register() {
     email: "", 
     password: "",
     target_role: "Software Engineer",
-    experience_level: "Junior (0-2 years)"
+    experience_level: "Junior (0-2 years)",
+    topics: ["Python"]
   });
-  const [file, setFile] = useState<File | null>(null);
+  
+  const [inputType, setInputType] = useState<"topics" | "resume">("topics");
+  const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [agreed, setAgreed] = useState(false);
+
+  const toggleTopic = (tech: string) => {
+    setFormData(prev => {
+      const current = prev.topics;
+      if (current.includes(tech)) {
+        if (current.length === 1) {
+          toast.error("Please select at least one topic");
+          return prev;
+        }
+        return { ...prev, topics: current.filter(t => t !== tech) };
+      } else {
+        return { ...prev, topics: [...current, tech] };
+      }
+    });
+  };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file) {
-      toast.error("Please upload your resume");
-      return;
-    }
     if (!agreed) {
       toast.error("You must agree to the Terms of Service");
       return;
@@ -53,32 +78,34 @@ export default function Register() {
       const regRes = await api.post("/auth/register", formData);
       const candidateId = regRes.id;
       
-      toast.info("Uploading resume...");
+      let resumeText = "";
+      if (inputType === "resume" && resumeFile) {
+        toast.info("Uploading and parsing resume...");
+        const fd = new FormData();
+        fd.append("file", resumeFile);
+        fd.append("candidate_id", candidateId);
+        try {
+          const uploadRes = await api.post("/resume/upload", fd);
+          resumeText = uploadRes.extracted_text;
+        } catch (e) {
+          console.warn("Resume upload failed", e);
+          toast.warning("Could not parse resume, falling back to topic only.");
+        }
+      } else if (inputType === "resume" && !resumeFile) {
+        toast.error("Please upload a resume first");
+        setLoading(false);
+        return;
+      }
       
-      const fileData = new FormData();
-      fileData.append("file", file);
-      fileData.append("candidate_id", candidateId);
-      
-      const uploadRes = await api.post("/resume/upload", fileData);
-
-      toast.info("Analyzing resume and generating questions...");
-      
-      const analyzeData = new FormData();
-      analyzeData.append("text", uploadRes.extracted_text);
-      
-      const analysisRes = await api.post("/resume/analyze", analyzeData);
-      
-      // Merge candidate meta (role, level) with parsed resume analysis for tailored questions
       const questionProfile = {
-        ...analysisRes,
+        topic: inputType === "topics" ? formData.topics.join(", ") : "Custom Resume Profile",
         target_role: formData.target_role,
         experience_level: formData.experience_level,
-        candidate_name: formData.name
+        candidate_name: formData.name,
+        resume_text: resumeText
       };
-      const questionsRes = await api.post("/questions/generate", questionProfile);
-      
       localStorage.setItem("candidate_id", candidateId);
-      localStorage.setItem("questions", JSON.stringify(questionsRes.questions));
+      localStorage.setItem("question_profile", JSON.stringify(questionProfile));
       
       toast.success("Registration complete! Get ready for your interview.");
       router.push("/interview/prepare");
@@ -131,10 +158,11 @@ export default function Register() {
           <div className="bg-white/70 border border-zinc-200/60 p-8 rounded-3xl shadow-[0_20px_50px_rgba(0,0,0,0.02)] backdrop-blur-md relative overflow-hidden">
             <div className="text-left mb-6">
               <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1a1a1a] tracking-tight mb-1.5">Join Interview Pro</h1>
-              <p className="text-zinc-500 text-sm">Upload your resume to start your fair interview journey.</p>
+              <p className="text-zinc-500 text-sm">Fill in your details to start your fair interview journey.</p>
             </div>
             
             <form onSubmit={handleRegister} className="space-y-4">
+
               <div>
                 <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">Full Name</label>
                 <div className="relative">
@@ -227,23 +255,78 @@ export default function Register() {
                 </div>
               </div>
               
-              <div>
-                <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">Resume (PDF/DOCX)</label>
-                <div className="relative border-2 border-dashed border-zinc-200 hover:border-zinc-300 rounded-2xl p-5 text-center bg-white hover:bg-zinc-50/50 transition-all cursor-pointer group shadow-sm">
-                  <input 
-                    type="file" 
-                    accept=".pdf,.docx"
-                    required
-                    onChange={(e) => setFile(e.target.files?.[0] || null)}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                  />
-                  <Upload className="w-6 h-6 text-zinc-400 group-hover:text-[#5AD5EC] mx-auto mb-1.5 transition-colors" />
-                  <div className="text-[12px] font-bold text-zinc-700 truncate max-w-full px-2">
-                    {file ? file.name : "Click or drag file to upload"}
-                  </div>
-                  <p className="text-[10px] text-zinc-400 mt-0.5 font-medium">Supports PDF, DOCX up to 10MB</p>
+              <div className="mb-4">
+                <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-2">Interview Base</label>
+                <div className="flex bg-zinc-100 rounded-xl p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setInputType("topics")}
+                    className={`flex-1 text-xs font-semibold py-2 rounded-lg transition-all ${
+                      inputType === "topics" 
+                        ? 'bg-white text-blue-600 shadow-sm' 
+                        : 'text-zinc-500 hover:text-zinc-700'
+                    }`}
+                  >
+                    Select Topics
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInputType("resume")}
+                    className={`flex-1 text-xs font-semibold py-2 rounded-lg transition-all ${
+                      inputType === "resume" 
+                        ? 'bg-white text-purple-600 shadow-sm' 
+                        : 'text-zinc-500 hover:text-zinc-700'
+                    }`}
+                  >
+                    Upload Resume
+                  </button>
                 </div>
               </div>
+
+              {inputType === "topics" && (
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-2 flex items-center gap-2">
+                    <Terminal className="w-3.5 h-3.5" />
+                    Interview Topics (Select Multiple)
+                  </label>
+                  <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto p-3 bg-white/50 border border-zinc-200/80 rounded-2xl shadow-inner scrollbar-thin scrollbar-thumb-zinc-300">
+                    {TECHNOLOGIES.map(tech => {
+                      const isSelected = formData.topics.includes(tech);
+                      return (
+                        <button
+                          key={tech}
+                          type="button"
+                          onClick={() => toggleTopic(tech)}
+                          className={`px-3 py-1.5 text-[11px] font-bold rounded-full transition-all border ${
+                            isSelected 
+                              ? 'bg-[#5AD5EC] text-white border-[#5AD5EC] shadow-[0_2px_10px_rgba(90,213,236,0.3)]' 
+                              : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50'
+                          }`}
+                        >
+                          {tech}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {inputType === "resume" && (
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">Upload Resume (PDF/DOCX)</label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-zinc-400">
+                      <Upload className="w-4 h-4" />
+                    </div>
+                    <input 
+                      type="file" 
+                      accept=".pdf,.docx"
+                      className="w-full bg-white border border-zinc-200/80 rounded-2xl pl-11 pr-4 py-2.5 text-[13px] text-[#1e1e1e] focus:outline-none focus:ring-2 focus:ring-[#5AD5EC]/30 focus:border-[#5AD5EC] transition-all shadow-sm file:mr-4 file:py-1 file:px-3 file:rounded-full file:border-0 file:text-[11px] file:font-semibold file:bg-[#5AD5EC]/10 file:text-[#4E88FA] hover:file:bg-[#5AD5EC]/20 cursor-pointer"
+                      onChange={(e) => setResumeFile(e.target.files?.[0] || null)}
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-start pt-1">
                 <input
