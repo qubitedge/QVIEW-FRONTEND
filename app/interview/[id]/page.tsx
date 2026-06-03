@@ -38,8 +38,6 @@ const playWarningSound = (type: "warning" | "termination" = "warning") => {
 const SECTIONS = [
   { key: "Introduction", label: "Introduction", icon: MessageSquare, color: "blue" },
   { key: "Conceptual", label: "Conceptual", icon: ClipboardList, color: "purple" },
-  { key: "Coding", label: "Coding", icon: Terminal, color: "cyan" },
-  { key: "System Design", label: "System Design", icon: Brain, color: "rose" },
 ];
 
 const getSectionColor = (section: string) => {

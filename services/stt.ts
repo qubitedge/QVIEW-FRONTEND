@@ -8,7 +8,7 @@ export interface SttHandle {
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
 
 // Duration of each audio chunk sent to Whisper (in ms)
-const CHUNK_DURATION_MS = 10000; // Increased to 10s to prevent Gemini API rate limits (15 RPM)
+const CHUNK_DURATION_MS = 3000; // Reduced to 3s for faster text rendering (max 20 RPM)
 
 /**
  * Determines the best supported audio MIME type for recording.
